@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>dondrup.org — Chess Dual‑Tint Visualizer</title>
+<style>
+  :root{
+    --board-size: min(88vmin, 860px);
+    --light: #f0d9b5;
+    --dark: #b58863;
+    --blue: 210 100% 56%;      /* base hue for White control */
+    --blue-weak: 210 100% 56%/0.18;
+    --blue-mid:  210 100% 56%/0.33;
+    --blue-strong: 210 100% 56%/0.55;
+
+    --red: 6 87% 65%;         /* base hue for Black control */
+    --red-weak: 6 87% 65%/0.18;
+    --red-mid:  6 87% 65%/0.33;
+    --red-strong: 6 87% 65%/0.55;
+
+    --accent: #2a2d36;        /* UI text */
+    --hint: #8b8f9b;
+  }
+  html,body{height:100%;}
+  body{
+    margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+    color: var(--accent);
+    background: radial-gradient(1200px 800px at 10% 10%, #fff, #fafafa 40%, #f5f7fb);
+    display:grid; place-items:center; padding: 18px;
+  }
+  .app{display:grid; gap:18px; grid-template-columns: 1fr;}
+  .topbar{display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center}
+  .brand{font-weight:700; letter-spacing:0.2px}
+  .panel{display:flex; gap:10px; background:#fff; border:1px solid #e6e8ef; border-radius:14px; padding:10px 12px; box-shadow: 0 6px 20px rgba(0,0,0,.06)}
+  .panel .seg{display:flex; align-items:center; gap:8px}
+  .panel label{font-size:14px}
+  .btn{appearance:none; border:1px solid #d7d9e0; border-radius:12px; padding:8px 12px; background:#fff; cursor:pointer}
+  .btn:hover{border-color:#b8bbc7}
+  .legend{display:flex; align-items:center; gap:10px; font-size:13px; color:var(--hint)}
+  .legend .sw{width:14px; height:14px; border-radius:4px;}
+  .sw.blue{background:hsl(var(--blue-mid));}
+  .sw.red{background:hsl(var(--red-mid));}
+
+  .board-wrap{width: var(--board-size); margin-inline:auto;}
+  .board{position:relative; width:100%; aspect-ratio:1/1; display:grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); border-radius:18px; overflow:hidden; box-shadow: 0 18px 36px rgba(0,0,0,.12), 0 6px 12px rgba(0,0,0,.06)}
+
+  .sq{position:relative; display:grid; place-items:center; user-select:none;}
+  .sq.light{background: var(--light)}
+  .sq.dark{ background: var(--dark)}
+
+  /* Base overlay showing board‑wide control (union of all pieces of a side). */
+  .overlay{position:absolute; inset:0; pointer-events:none}
+  .ov-blue, .ov-red{ mix-blend-mode: multiply; }
+  .ov-blue{ background: none;}
+  .ov-red{ background: none;}
+
+  /* Per-square intensity layers (applied via data attributes) */
+  .sq[data-blue="1"]::after,
+  .sq[data-blue="2"]::after,
+  .sq[data-blue="3"]::after,
+  .sq[data-red="1"]::before,
+  .sq[data-red="2"]::before,
+  .sq[data-red="3"]::before{
+    content:""; position:absolute; inset:0; pointer-events:none
+  }
+  .sq[data-blue="1"]::after{ background: hsl(var(--blue-weak)); }
+  .sq[data-blue="2"]::after{ background: hsl(var(--blue-mid)); }
+  .sq[data-blue="3"]::after{ background: hsl(var(--blue-strong)); }
+  .sq[data-red="1"]::before{ background: hsl(var(--red-weak)); }
+  .sq[data-red="2"]::before{ background: hsl(var(--red-mid)); }
+  .sq[data-red="3"]::before{ background: hsl(var(--red-strong)); }
+
+  /* Focused piece move preview */
+  .sq.move-target{ outline: 3px solid rgba(255,255,255,.9); box-shadow: inset 0 0 0 3px rgba(0,0,0,.25);}
+  .sq.move-target.blue{ background-image: radial-gradient(circle at 50% 50%, hsl(var(--blue-strong)) 0 40%, transparent 42%); }
+  .sq.move-target.red{ background-image: radial-gradient(circle at 50% 50%, hsl(var(--red-strong)) 0 40%, transparent 42%); }
+
+  .piece{font-size: clamp(28px, 5.8vmin, 66px); line-height:1; filter: drop-shadow(0 1px 0 rgba(0,0,0,.25)); cursor:pointer;}
+  .piece.white{ color: #eaf4ff; text-shadow: 0 1px 0 #2a3b54, 0 2px 0 #2a3b54; }
+  .piece.black{ color: #111; text-shadow: 0 1px 0 #d8d8d8, 0 2px 0 #d0d0d0; }
+
+  .coords{position:absolute; inset:0; pointer-events:none;}
+  .file, .rank{position:absolute; font-size:12px; color:#333; opacity:.7}
+  .file{bottom:6px}
+  .rank{left:6px}
+
+  /* Turn banner */
+  .turn-banner{display:flex; align-items:center; gap:10px; justify-content:center; font-size:14px; color:var(--hint)}
+  .turn-sw{width:14px; height:14px; border-radius:50%}
+  .turn-sw.blue{background:hsl(var(--blue-strong))}
+  .turn-sw.red{background:hsl(var(--red-strong))}
+
+  /* Mobile tweaks */
+  @media (max-width: 520px){
+    .panel{flex-direction:column; align-items:stretch}
+    .legend{justify-content:center}
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">♟️ dondrup.org · Dual‑Tint Chess</div>
+      <div class="panel" role="group" aria-label="Controls">
+        <div class="seg">
+          <input type="checkbox" id="toggleControl" checked />
+          <label for="toggleControl">Show board‑wide control</label>
+        </div>
+        <div class="seg">
+          <input type="checkbox" id="toggleStrict" />
+          <label for="toggleStrict">Strict legality (basic)</label>
+        </div>
+        <button class="btn" id="resetBtn" title="Reset to starting position">Reset</button>
+      </div>
+      <div class="legend">
+        <span class="sw blue"></span> White control &nbsp;·&nbsp; <span class="sw red"></span> Black control
+      </div>
+    </div>
+
+    <div class="turn-banner" id="turnBanner">
+      <span class="turn-sw blue" id="turnDot"></span>
+      <span id="turnText">White to move</span>
+    </div>
+
+    <div class="board-wrap">
+      <div class="board" id="board"></div>
+    </div>
+
+  </div>
+
+<script>
+/*
+  dondrup.org — Dual‑Tint Chessboard
+  ----------------------------------
+  - Visualizes *all* controllable squares for each side with a light tint (blue for White, red for Black).
+  - On piece click, intensifies that piece's specific move targets.
+  - Includes simple playable logic (click piece, then destination). Basic rules only; castling/en passant/check validation simplified.
+  - Single‑file, no dependencies. Drop into your site.
+*/
+(function(){
+  const boardEl = document.getElementById('board');
+  const turnBanner = document.getElementById('turnBanner');
+  const turnDot = document.getElementById('turnDot');
+  const turnText = document.getElementById('turnText');
+  const toggleControl = document.getElementById('toggleControl');
+  const toggleStrict = document.getElementById('toggleStrict');
+  const resetBtn = document.getElementById('resetBtn');
+
+  // Board helpers
+  const files = ['a','b','c','d','e','f','g','h'];
+  const ranks = ['8','7','6','5','4','3','2','1'];
+
+  // Unicode pieces
+  const PIECE_CHAR = {
+    'P':'♙','N':'♘','B':'♗','R':'♖','Q':'♕','K':'♔',
+    'p':'♟','n':'♞','b':'♝','r':'♜','q':'♛','k':'♚'
+  };
+
+  // Game state
+  let state = {
+    board: startPosition(),
+    whiteToMove: true,
+    selected: null, // {r,c}
+  };
+
+  function startPosition(){
+    // 8x8 array of piece letters or null
+    const rows = [
+      ['r','n','b','q','k','b','n','r'],
+      ['p','p','p','p','p','p','p','p'],
+      [null,null,null,null,null,null,null,null],
+      [null,null,null,null,null,null,null,null],
+      [null,null,null,null,null,null,null,null],
+      [null,null,null,null,null,null,null,null],
+      ['P','P','P','P','P','P','P','P'],
+      ['R','N','B','Q','K','B','N','R']
+    ];
+    return rows;
+  }
+
+  // Rendering
+  function render(){
+    boardEl.innerHTML='';
+    boardEl.style.setProperty('--turnColor', state.whiteToMove? 'hsl(var(--blue-strong))' : 'hsl(var(--red-strong))');
+    turnDot.className = 'turn-sw ' + (state.whiteToMove? 'blue':'red');
+    turnText.textContent = state.whiteToMove? 'White to move' : 'Black to move';
+
+    // Precompute control maps
+    const controlBlue = [...Array(8)].map(()=>Array(8).fill(0));
+    const controlRed  = [...Array(8)].map(()=>Array(8).fill(0));
+
+    // Populate tiles
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        const sq = document.createElement('div');
+        sq.className = 'sq ' + (((r+c)%2===0)?'light':'dark');
+        sq.dataset.r = r; sq.dataset.c = c;
+        // coords labels
+        if(r===7){
+          const f = document.createElement('div'); f.className='coords file'; f.textContent = files[c]; sq.appendChild(f);
+        }
+        if(c===0){
+          const k = document.createElement('div'); k.className='coords rank'; k.textContent = ranks[r]; sq.appendChild(k);
+        }
+
+        const piece = state.board[r][c];
+        if(piece){
+          const span = document.createElement('span');
+          span.className = 'piece ' + (isWhite(piece)?'white':'black');
+          span.textContent = PIECE_CHAR[piece];
+          span.draggable = false;
+          span.addEventListener('click', onPieceClick);
+          sq.appendChild(span);
+        }
+        sq.addEventListener('click', onSquareClick);
+        boardEl.appendChild(sq);
+      }
+    }
+
+    // Compute board‑wide control overlays (pseudo‑legal moves)
+    for(let r=0;r<8;r++){
+      for(let c=0;c<8;c++){
+        const p = state.board[r][c];
+        if(!p) continue;
+        const moves = genMoves(r,c, false); // pseudo
+        for(const [rr,cc] of moves){
+          if(isWhite(p)) controlBlue[rr][cc] = Math.min(3, controlBlue[rr][cc]+1);
+          else controlRed[rr][cc] = Math.min(3, controlRed[rr][cc]+1);
+        }
+      }
+    }
+
+    // Apply overlays
+    const squares = [...boardEl.children];
+    for(const sq of squares){
+      const r = +sq.dataset.r, c = +sq.dataset.c;
+      if(toggleControl.checked){
+        if(controlBlue[r][c]) sq.setAttribute('data-blue', String(controlBlue[r][c])); else sq.removeAttribute('data-blue');
+        if(controlRed[r][c])  sq.setAttribute('data-red',  String(controlRed[r][c]));  else sq.removeAttribute('data-red');
+      }else{
+        sq.removeAttribute('data-blue');
+        sq.removeAttribute('data-red');
+      }
+    }
+
+    // If a piece is selected, overlay its specific move targets strongly
+    if(state.selected){
+      const {r,c} = state.selected;
+      const piece = state.board[r][c];
+      const specific = genMoves(r,c, toggleStrict.checked);
+      for(const [rr,cc] of specific){
+        const idx = r8cToIndex(rr,cc);
+        const sq = boardEl.children[idx];
+        sq.classList.add('move-target');
+        sq.classList.add(isWhite(piece)?'blue':'red');
+      }
+      const origin = boardEl.children[r8cToIndex(r,c)];
+      origin.style.outline = '3px solid hsl(' + (isWhite(piece)?'var(--blue-strong)':'var(--red-strong)') + ')';
+      origin.style.boxShadow = 'inset 0 0 0 3px rgba(0,0,0,.25)';
+    }
+  }
+
+  function onPieceClick(e){
+    e.stopPropagation();
+    const sq = e.currentTarget.parentElement;
+    const r = +sq.dataset.r, c = +sq.dataset.c;
+    const piece = state.board[r][c];
+    if(!piece) return;
+    const whitePiece = isWhite(piece);
+    if(whitePiece !== state.whiteToMove){
+      // Treat as attempt to move selected piece to capture
+      if(state.selected){
+        const {r:sr,c:sc} = state.selected;
+        tryMove(sr,sc,r,c);
+      }
+      return;
+    }
+    if(state.selected && state.selected.r===r && state.selected.c===c){
+      state.selected = null;
+    }else{
+      state.selected = {r,c};
+    }
+    render();
+  }
+
+  function onSquareClick(e){
+    const r = +e.currentTarget.dataset.r; const c = +e.currentTarget.dataset.c;
+    if(state.selected){
+      const {r:sr, c:sc} = state.selected;
+      tryMove(sr,sc,r,c);
+    }
+  }
+
+  function tryMove(sr,sc,tr,tc){
+    const piece = state.board[sr][sc];
+    if(!piece) return;
+    const legal = genMoves(sr,sc, toggleStrict.checked).some(([r,c])=>r===tr && c===tc);
+    if(!legal) { state.selected=null; render(); return; }
+    // Move
+    state.board[tr][tc] = piece;
+    state.board[sr][sc] = null;
+    state.whiteToMove = !state.whiteToMove;
+    state.selected = null;
+    render();
+  }
+
+  // Move generation (basic; no check tests; strict option removes moves that land on own piece and adds simple pawn rules.)
+  function genMoves(r,c, strict){
+    const piece = state.board[r][c];
+    if(!piece) return [];
+    const white = isWhite(piece);
+    const dir = white? -1 : 1; // pawns move to decreasing ranks for white (top is 8)
+    const moves = [];
+    const pushIf = (rr,cc)=>{ if(onBoard(rr,cc)) moves.push([rr,cc]); };
+    const enemyAt = (rr,cc)=> onBoard(rr,cc) && state.board[rr][cc] && isWhite(state.board[rr][cc])!==white;
+    const emptyAt = (rr,cc)=> onBoard(rr,cc) && !state.board[rr][cc];
+
+    switch(piece.toLowerCase()){
+      case 'p':{
+        // forward
+        if(emptyAt(r+dir,c)) pushIf(r+dir,c);
+        // double from start
+        if((white && r===6) || (!white && r===1)){
+          if(emptyAt(r+dir,c) && emptyAt(r+2*dir,c)) pushIf(r+2*dir,c);
+        }
+        // captures
+        if(enemyAt(r+dir,c-1)) pushIf(r+dir,c-1);
+        if(enemyAt(r+dir,c+1)) pushIf(r+dir,c+1);
+        break;
+      }
+      case 'n':{
+        const deltas = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        for(const [dr,dc] of deltas){
+          const rr=r+dr, cc=c+dc; if(!onBoard(rr,cc)) continue;
+          if(!strict || !state.board[rr][cc] || isWhite(state.board[rr][cc])!==white) moves.push([rr,cc]);
+        }
+        break;
+      }
+      case 'b': slide(r,c, [[-1,-1],[-1,1],[1,-1],[1,1]], white, strict, moves); break;
+      case 'r': slide(r,c, [[-1,0],[1,0],[0,-1],[0,1]], white, strict, moves); break;
+      case 'q': slide(r,c, [[-1,-1],[-1,1],[1,-1],[1,1],[-1,0],[1,0],[0,-1],[0,1]], white, strict, moves); break;
+      case 'k':{
+        for(let dr=-1; dr<=1; dr++) for(let dc=-1; dc<=1; dc++){
+          if(dr===0 && dc===0) continue; const rr=r+dr, cc=c+dc; if(!onBoard(rr,cc)) continue;
+          if(!strict || !state.board[rr][cc] || isWhite(state.board[rr][cc])!==white) moves.push([rr,cc]);
+        }
+        break;
+      }
+    }
+    // In strict mode, filter out destinations containing own piece
+    if(strict){
+      return moves.filter(([rr,cc])=> !state.board[rr][cc] || isWhite(state.board[rr][cc])!==white);
+    }
+    return moves;
+  }
+
+  function slide(r,c, deltas, white, strict, out){
+    for(const [dr,dc] of deltas){
+      let rr=r+dr, cc=c+dc;
+      while(onBoard(rr,cc)){
+        if(state.board[rr][cc]){ // occupied
+          if(!strict || isWhite(state.board[rr][cc])!==white) out.push([rr,cc]);
+          break;
+        }
+        out.push([rr,cc]);
+        rr+=dr; cc+=dc;
+      }
+    }
+  }
+
+  // Utils
+  function isWhite(p){ return p === p.toUpperCase(); }
+  function onBoard(r,c){ return r>=0 && r<8 && c>=0 && c<8; }
+  function r8cToIndex(r,c){ return r*8 + c; }
+
+  resetBtn.addEventListener('click', ()=>{ state.board = startPosition(); state.whiteToMove=true; state.selected=null; render(); });
+  toggleControl.addEventListener('change', render);
+  toggleStrict.addEventListener('change', render);
+
+  render();
+})();
+</script>
+</body>
+</html>
